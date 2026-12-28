@@ -47,7 +47,7 @@ except ValueError:
     raise
 
 YOUR_USERNAME = '@RdxServicehub'
-UPDATE_CHANNEL = 'https://t.me/freemoneyearingtrck
+UPDATE_CHANNEL = 'https://t.me/freemoneyearingtrck'  # <-- यहाँ कोट बंद किया गया
 YOUTUBE_CHANNEL = 'https://youtube.com/@geniushacker29'
 CHANNEL_USERNAME = '@' + UPDATE_CHANNEL.rstrip('/').split('/')[-1]
 
@@ -189,8 +189,6 @@ init_db()
 migrate_db()
 load_data()
 
-# ── AUTO DEPENDENCY INSTALLER ────────────────────────
-# Import name → actual pip package name (jab dono alag hote hain)
 IMPORT_TO_PIP = {
     'telebot': 'pyTelegramBotAPI',
     'telegram': 'python-telegram-bot',
@@ -213,7 +211,6 @@ IMPORT_TO_PIP = {
     'serial': 'pyserial',
 }
 
-# Python built-in modules — inhe kabhi install karne ki koshish nahi karni
 STDLIB_MODULES = set(sys.stdlib_module_names) if hasattr(sys, 'stdlib_module_names') else {
     'os', 'sys', 'time', 'json', 're', 'math', 'random', 'datetime', 'collections',
     'itertools', 'functools', 'subprocess', 'threading', 'asyncio', 'socket', 'io',
@@ -223,7 +220,6 @@ STDLIB_MODULES = set(sys.stdlib_module_names) if hasattr(sys, 'stdlib_module_nam
 }
 
 def extract_imports(file_path):
-    """File ke andar se saare top-level 'import X' / 'from X import Y' nikalta hai"""
     modules = set()
     try:
         content = Path(file_path).read_text(errors='ignore')
@@ -235,8 +231,6 @@ def extract_imports(file_path):
     return modules
 
 def install_missing_dependencies(file_path, timeout=90):
-    """Script mein use ho rahi libraries check karke jo missing hain unhe pip se install karta hai.
-    Returns: (installed_list, failed_list)"""
     modules = extract_imports(file_path)
     installed, failed = [], []
 
@@ -244,7 +238,7 @@ def install_missing_dependencies(file_path, timeout=90):
         if mod in STDLIB_MODULES or mod in ('__future__',):
             continue
         if importlib.util.find_spec(mod) is not None:
-            continue  # already installed
+            continue
 
         pip_name = IMPORT_TO_PIP.get(mod, mod)
         try:
@@ -263,7 +257,7 @@ def install_missing_dependencies(file_path, timeout=90):
     return installed, failed
 
 def get_user_file_limit(user_id):
-    return OWNER_LIMIT  # Sabke liye unlimited — koi upload limit nahi
+    return OWNER_LIMIT
 
 def format_limit(limit):
     return "Unlimited ♾️" if limit == float('inf') else f"{limit} files"
@@ -320,7 +314,7 @@ def build_welcome_text(user_id: int, full_name: str) -> str:
 🔍 <b>Search Files</b> — Find by name/type
 ▶️ <b>Run Scripts</b> — Execute Python/Node.js
 🛑 <b>Stop Scripts</b> — Force stop running
-📊 <b>View Stats</b> — Usage & storage
+📊 <b>View Stats</b> — Usage &amp; storage
 ⚡ <b>Speed Test</b> — Bot response time
 💾 <b>File Info</b> — Size, type, date
 ℹ️ <b>Help &amp; Support</b> — Get assistance
@@ -526,4 +520,8 @@ To search, use:
     
     back_keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📁 View All Files", callback_data="check_files")],
-        [InlineKeyboardButton(te
+        [InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]
+    ])
+    
+    await callback.message.edit_text(text, reply_markup=back_keyboard, parse_mode="HTML")
+    await callback.answer()
