@@ -3,14 +3,13 @@ import os
 import sys
 import logging
 import subprocess
-import re
-import importlib.util
 import sqlite3
 from datetime import datetime, timedelta
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.exceptions import TelegramBadRequest
 from aiohttp import web
 from pathlib import Path
 from dotenv import load_dotenv
@@ -35,6 +34,14 @@ ADMIN_ID = int(ADMIN_ID_STR)
 YOUR_USERNAME = '@RdxServicehub'
 UPDATE_CHANNEL = 'https://t.me/TECHHUBSTORE1'
 YOUTUBE_CHANNEL = 'https://www.youtube.com/@TECHHUBMASTER-k9g'
+
+# ==== फोर्स जॉइन चैनल लिस्ट ====
+FORCE_CHANNELS = [
+    {"name": "TECHHUBSTORE1", "url": "https://t.me/TECHHUBSTORE1", "id": -1006056819507},
+    {"name": "Hot viral💋🥵", "url": "https://t.me/hotviralbe", "id": -1002664456609},
+    {"name": "😊𝐅𝐨𝐫𝐜𝐞𝐝 𝐇𝐨𝐭 𝐕𝐢𝐝𝐞𝐨𝐬😊", "url": "https://t.me/+S8zcYhsp4zYwYjE1", "id": -1002680968306},
+    {"name": "freemoneyearingtrck", "url": "https://t.me/freemoneyearingtrck", "id": -1004326251542},
+]
 
 BASE_DIR = Path(__file__).parent.absolute()
 UPLOAD_BOTS_DIR = BASE_DIR / 'upload_bots'
@@ -94,6 +101,43 @@ def load_data():
 
 init_db()
 load_data()
+
+# ================= FORCE JOIN CHECK =================
+
+async def is_user_joined_all(user_id: int) -> bool:
+    """चेक करता है कि यूजर सभी चैनल में जॉइन है या नहीं"""
+    if user_id in admin_ids:
+        return True
+    for ch in FORCE_CHANNELS:
+        try:
+            member = await bot.get_chat_member(ch["id"], user_id)
+            if member.status not in ("member", "administrator", "creator"):
+                return False
+        except TelegramBadRequest as e:
+            logger.error(f"Force join check error for {ch['id']}: {e}")
+            return False
+        except Exception as e:
+            logger.error(f"Force join error: {e}")
+            return False
+    return True
+
+def get_force_join_keyboard():
+    buttons = []
+    for ch in FORCE_CHANNELS:
+        buttons.append([InlineKeyboardButton(text="Join Now", url=ch["url"])])
+    buttons.append([InlineKeyboardButton(text="✅ I Have Joined - Check", callback_data="check_force_join")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+FORCE_JOIN_TEXT = """╔═══════════════════════╗
+   🔥 <b>Join All Telegram Channels</b> 🔥
+   💰 <b>And Start Earning Now!</b> 💰
+╚═══════════════════════╝
+
+👋 <b>स्वागत है!</b>
+
+बॉट का उपयोग करने से पहले कृपया नीचे दिए गए सभी चैनल्स को <b>Join Now</b> बटन से जॉइन करें।
+
+जॉइन करने के बाद <b>✅ I Have Joined - Check</b> पर क्लिक करें।"""
 
 # ================= ACCESS CONTROL =================
 
@@ -209,6 +253,12 @@ async def cmd_start(message: types.Message):
     if user_id in banned_users:
         await message.answer("🚫 <b>You are banned from using this bot!</b>", parse_mode="HTML")
         return
+
+    # Force Join Check
+    if not await is_user_joined_all(user_id):
+        await message.answer(FORCE_JOIN_TEXT, reply_markup=get_force_join_keyboard(), parse_mode="HTML")
+        return
+
     active_users.add(user_id)
     conn = sqlite3.connect(DATABASE_PATH)
     c = conn.cursor()
@@ -219,14 +269,32 @@ async def cmd_start(message: types.Message):
     conn.close()
     await message.answer(build_welcome_text(user_id, message.from_user.full_name), reply_markup=get_main_keyboard(user_id), parse_mode="HTML")
 
+@dp.callback_query(F.data == "check_force_join")
+async def callback_check_force_join(callback: types.CallbackQuery):
+    user_id = callback.from_user.id
+    if await is_user_joined_all(user_id):
+        active_users.add(user_id)
+        await callback.message.edit_text(build_welcome_text(user_id, callback.from_user.full_name), reply_markup=get_main_keyboard(user_id), parse_mode="HTML")
+        await callback.answer("✅ सभी चैनल जॉइन हो गए! स्वागत है।", show_alert=True)
+    else:
+        await callback.answer("❌ आपने अभी तक सभी चैनल जॉइन नहीं किए हैं। कृपया सभी Join Now बटन दबाकर जॉइन करें।", show_alert=True)
+
 @dp.callback_query(F.data == "back_to_main")
 async def callback_back_to_main(callback: types.CallbackQuery):
-    await callback.message.edit_text(build_welcome_text(callback.from_user.id, callback.from_user.full_name), reply_markup=get_main_keyboard(callback.from_user.id), parse_mode="HTML")
+    user_id = callback.from_user.id
+    if not await is_user_joined_all(user_id):
+        await callback.message.edit_text(FORCE_JOIN_TEXT, reply_markup=get_force_join_keyboard(), parse_mode="HTML")
+        await callback.answer()
+        return
+    await callback.message.edit_text(build_welcome_text(user_id, callback.from_user.full_name), reply_markup=get_main_keyboard(user_id), parse_mode="HTML")
     await callback.answer()
 
 @dp.callback_query(F.data == "plans")
 async def callback_plans(callback: types.CallbackQuery):
     user_id = callback.from_user.id
+    if not await is_user_joined_all(user_id):
+        await callback.answer("❌ पहले सभी चैनल जॉइन करें!", show_alert=True)
+        return
     has, status = get_access_status(user_id)
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🆓 Start 4 Hour Free Trial", callback_data="start_trial")],
@@ -249,6 +317,9 @@ async def callback_plans(callback: types.CallbackQuery):
 @dp.callback_query(F.data == "start_trial")
 async def callback_start_trial(callback: types.CallbackQuery):
     user_id = callback.from_user.id
+    if not await is_user_joined_all(user_id):
+        await callback.answer("❌ पहले सभी चैनल जॉइन करें!", show_alert=True)
+        return
     conn = sqlite3.connect(DATABASE_PATH)
     c = conn.cursor()
     c.execute('SELECT trial_start FROM trials WHERE user_id = ?', (user_id,))
@@ -267,6 +338,9 @@ async def callback_start_trial(callback: types.CallbackQuery):
 
 @dp.callback_query(F.data.startswith("buy_"))
 async def callback_buy(callback: types.CallbackQuery):
+    if not await is_user_joined_all(callback.from_user.id):
+        await callback.answer("❌ पहले सभी चैनल जॉइन करें!", show_alert=True)
+        return
     days = int(callback.data.split("_")[1])
     price = {1: 10, 7: 40, 30: 100}.get(days, 0)
     await callback.message.edit_text(
@@ -300,7 +374,11 @@ async def cmd_activate(message: types.Message):
 
 @dp.callback_query(F.data == "upload_file")
 async def callback_upload_file(callback: types.CallbackQuery):
-    has, status = get_access_status(callback.from_user.id)
+    user_id = callback.from_user.id
+    if not await is_user_joined_all(user_id):
+        await callback.answer("❌ पहले सभी चैनल जॉइन करें!", show_alert=True)
+        return
+    has, status = get_access_status(user_id)
     if not has:
         await callback.message.edit_text(f"❌ <b>एक्सेस नहीं है</b>\n\n{status}\n\nप्रीमियम या ट्रायल लें।",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -319,6 +397,9 @@ async def callback_upload_file(callback: types.CallbackQuery):
 @dp.callback_query(F.data == "check_files")
 async def callback_check_files(callback: types.CallbackQuery):
     user_id = callback.from_user.id
+    if not await is_user_joined_all(user_id):
+        await callback.answer("❌ पहले सभी चैनल जॉइन करें!", show_alert=True)
+        return
     files = user_files.get(user_id, [])
     if not files:
         await callback.message.edit_text("📁 <b>MY FILES</b>\n\nNo files found!",
@@ -384,6 +465,9 @@ async def callback_admin_users(callback: types.CallbackQuery):
 @dp.message(F.document)
 async def handle_document(message: types.Message):
     user_id = message.from_user.id
+    if not await is_user_joined_all(user_id):
+        await message.answer("❌ पहले सभी चैनल जॉइन करें! /start दबाएं।", parse_mode="HTML")
+        return
     has, status = get_access_status(user_id)
     if not has:
         await message.answer(f"❌ <b>एक्सेस नहीं है</b>\n\n{status}\n\n/start दबाकर प्रीमियम/ट्रायल लें।", parse_mode="HTML")
@@ -411,6 +495,9 @@ async def handle_document(message: types.Message):
 @dp.callback_query(F.data.startswith("run_script:"))
 async def callback_run_script(callback: types.CallbackQuery):
     user_id = callback.from_user.id
+    if not await is_user_joined_all(user_id):
+        await callback.answer("❌ पहले सभी चैनल जॉइन करें!", show_alert=True)
+        return
     has, status = get_access_status(user_id)
     if not has:
         await callback.answer(f"❌ {status}", show_alert=True)
@@ -422,7 +509,7 @@ async def callback_run_script(callback: types.CallbackQuery):
         return
     await callback.message.answer(f"🚀 Running <code>{file_name}</code>...", parse_mode="HTML")
     try:
-        process = subprocess.Popen([sys.executable, str(file_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        subprocess.Popen([sys.executable, str(file_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         bot_stats['total_runs'] = bot_stats.get('total_runs', 0) + 1
         await callback.answer("Started!")
     except Exception as e:
