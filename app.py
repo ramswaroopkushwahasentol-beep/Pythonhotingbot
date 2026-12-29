@@ -5,18 +5,14 @@ import logging
 import subprocess
 import re
 import importlib.util
-import psutil
 import sqlite3
-import hashlib
-import json
 import zipfile
 from datetime import datetime, timedelta
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiohttp import web
-import aiohttp
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -28,38 +24,24 @@ logger = logging.getLogger(__name__)
 TOKEN = os.getenv('BOT_TOKEN')
 OWNER_ID_STR = os.getenv('OWNER_ID')
 ADMIN_ID_STR = os.getenv('ADMIN_ID')
-YOUR_USERNAME = os.getenv('YOUR_USERNAME')
-UPDATE_CHANNEL = os.getenv('UPDATE_CHANNEL')
 
 if not TOKEN:
-    logger.error("BOT_TOKEN not found in environment variables!")
-    raise ValueError("BOT_TOKEN is required. Please set it in .env file or environment variables.")
-
+    raise ValueError("BOT_TOKEN is required.")
 if not OWNER_ID_STR or not ADMIN_ID_STR:
-    logger.error("OWNER_ID or ADMIN_ID not found in environment variables!")
-    raise ValueError("OWNER_ID and ADMIN_ID are required. Please set them in .env file.")
+    raise ValueError("OWNER_ID and ADMIN_ID are required.")
 
-try:
-    OWNER_ID = int(OWNER_ID_STR)
-    ADMIN_ID = int(ADMIN_ID_STR)
-except ValueError:
-    logger.error("OWNER_ID or ADMIN_ID must be valid integers!")
-    raise
+OWNER_ID = int(OWNER_ID_STR)
+ADMIN_ID = int(ADMIN_ID_STR)
 
+# ---- बदले गए लिंक ----
 YOUR_USERNAME = '@RdxServicehub'
-UPDATE_CHANNEL = 'https://t.me/freemoneyearingtrck'
+UPDATE_CHANNEL = 'https://t.me/TECHHUBSTORE1'
 YOUTUBE_CHANNEL = 'https://youtube.com/@geniushacker29'
-CHANNEL_USERNAME = '@' + UPDATE_CHANNEL.rstrip('/').split('/')[-1]
 
 BASE_DIR = Path(__file__).parent.absolute()
 UPLOAD_BOTS_DIR = BASE_DIR / 'upload_bots'
 IROTECH_DIR = BASE_DIR / 'inf'
 DATABASE_PATH = IROTECH_DIR / 'bot_data.db'
-
-FREE_USER_LIMIT = float('inf')
-SUBSCRIBED_USER_LIMIT = float('inf')
-ADMIN_LIMIT = 999
-OWNER_LIMIT = float('inf')
 
 UPLOAD_BOTS_DIR.mkdir(parents=True, exist_ok=True)
 IROTECH_DIR.mkdir(exist_ok=True)
@@ -71,183 +53,142 @@ BOT_START_TIME = datetime.now()
 bot_scripts = {}
 user_subscriptions = {}
 user_files = {}
-user_favorites = {}
 banned_users = set()
 active_users = set()
 admin_ids = {ADMIN_ID, OWNER_ID}
-bot_locked = False
 bot_stats = {'total_uploads': 0, 'total_downloads': 0, 'total_runs': 0}
+
+TRIAL_HOURS = 4
 
 # ================= DATABASE =================
 
-def migrate_db():
-    logger.info("Running database migrations...")
-    try:
-        conn = sqlite3.connect(DATABASE_PATH)
-        c = conn.cursor()
-        c.execute("PRAGMA table_info(user_files)")
-        columns = [row[1] for row in c.fetchall()]
-        if 'upload_date' not in columns:
-            c.execute('ALTER TABLE user_files ADD COLUMN upload_date TEXT')
-        c.execute("PRAGMA table_info(active_users)")
-        columns = [row[1] for row in c.fetchall()]
-        if 'join_date' not in columns:
-            c.execute('ALTER TABLE active_users ADD COLUMN join_date TEXT')
-        if 'last_active' not in columns:
-            c.execute('ALTER TABLE active_users ADD COLUMN last_active TEXT')
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"Database migration error: {e}", exc_info=True)
-
 def init_db():
-    logger.info(f"Initializing database at: {DATABASE_PATH}")
-    try:
-        conn = sqlite3.connect(DATABASE_PATH)
-        c = conn.cursor()
-        c.execute('''CREATE TABLE IF NOT EXISTS subscriptions (user_id INTEGER PRIMARY KEY, expiry TEXT)''')
-        c.execute('''CREATE TABLE IF NOT EXISTS user_files (user_id INTEGER, file_name TEXT, file_type TEXT, upload_date TEXT, PRIMARY KEY (user_id, file_name))''')
-        c.execute('''CREATE TABLE IF NOT EXISTS active_users (user_id INTEGER PRIMARY KEY, join_date TEXT, last_active TEXT)''')
-        c.execute('''CREATE TABLE IF NOT EXISTS admins (user_id INTEGER PRIMARY KEY)''')
-        c.execute('''CREATE TABLE IF NOT EXISTS banned_users (user_id INTEGER PRIMARY KEY, banned_date TEXT, reason TEXT)''')
-        c.execute('''CREATE TABLE IF NOT EXISTS favorites (user_id INTEGER, file_name TEXT, PRIMARY KEY (user_id, file_name))''')
-        c.execute('''CREATE TABLE IF NOT EXISTS bot_stats (stat_name TEXT PRIMARY KEY, stat_value INTEGER)''')
-        c.execute('INSERT OR IGNORE INTO admins (user_id) VALUES (?)', (OWNER_ID,))
-        if ADMIN_ID != OWNER_ID:
-            c.execute('INSERT OR IGNORE INTO admins (user_id) VALUES (?)', (ADMIN_ID,))
-        for stat in ['total_uploads', 'total_downloads', 'total_runs']:
-            c.execute('INSERT OR IGNORE INTO bot_stats (stat_name, stat_value) VALUES (?, 0)', (stat,))
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"Database initialization error: {e}", exc_info=True)
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
+    c.execute('''CREATE TABLE IF NOT EXISTS subscriptions (user_id INTEGER PRIMARY KEY, expiry TEXT)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS trials (user_id INTEGER PRIMARY KEY, trial_start TEXT, used INTEGER DEFAULT 1)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS user_files (user_id INTEGER, file_name TEXT, file_type TEXT, upload_date TEXT, PRIMARY KEY (user_id, file_name))''')
+    c.execute('''CREATE TABLE IF NOT EXISTS active_users (user_id INTEGER PRIMARY KEY, join_date TEXT, last_active TEXT)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS admins (user_id INTEGER PRIMARY KEY)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS banned_users (user_id INTEGER PRIMARY KEY, banned_date TEXT, reason TEXT)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS bot_stats (stat_name TEXT PRIMARY KEY, stat_value INTEGER)''')
+    c.execute('INSERT OR IGNORE INTO admins (user_id) VALUES (?)', (OWNER_ID,))
+    if ADMIN_ID != OWNER_ID:
+        c.execute('INSERT OR IGNORE INTO admins (user_id) VALUES (?)', (ADMIN_ID,))
+    for stat in ['total_uploads', 'total_downloads', 'total_runs']:
+        c.execute('INSERT OR IGNORE INTO bot_stats (stat_name, stat_value) VALUES (?, 0)', (stat,))
+    conn.commit()
+    conn.close()
 
 def load_data():
-    logger.info("Loading data from database...")
-    try:
-        conn = sqlite3.connect(DATABASE_PATH)
-        c = conn.cursor()
-        c.execute('SELECT user_id, expiry FROM subscriptions')
-        for user_id, expiry in c.fetchall():
-            try:
-                user_subscriptions[user_id] = {'expiry': datetime.fromisoformat(expiry)}
-            except ValueError:
-                pass
-        c.execute('SELECT user_id, file_name, file_type FROM user_files')
-        for user_id, file_name, file_type in c.fetchall():
-            user_files.setdefault(user_id, []).append((file_name, file_type))
-        c.execute('SELECT user_id FROM active_users')
-        active_users.update(user_id for (user_id,) in c.fetchall())
-        c.execute('SELECT user_id FROM admins')
-        admin_ids.update(user_id for (user_id,) in c.fetchall())
-        c.execute('SELECT user_id FROM banned_users')
-        banned_users.update(user_id for (user_id,) in c.fetchall())
-        c.execute('SELECT user_id, file_name FROM favorites')
-        for user_id, file_name in c.fetchall():
-            user_favorites.setdefault(user_id, []).append(file_name)
-        c.execute('SELECT stat_name, stat_value FROM bot_stats')
-        for stat_name, stat_value in c.fetchall():
-            bot_stats[stat_name] = stat_value
-        conn.close()
-    except Exception as e:
-        logger.error(f"Error loading data: {e}", exc_info=True)
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
+    c.execute('SELECT user_id, expiry FROM subscriptions')
+    for user_id, expiry in c.fetchall():
+        try:
+            user_subscriptions[user_id] = {'expiry': datetime.fromisoformat(expiry)}
+        except Exception:
+            pass
+    c.execute('SELECT user_id, file_name, file_type FROM user_files')
+    for user_id, file_name, file_type in c.fetchall():
+        user_files.setdefault(user_id, []).append((file_name, file_type))
+    c.execute('SELECT user_id FROM active_users')
+    active_users.update(user_id for (user_id,) in c.fetchall())
+    c.execute('SELECT user_id FROM admins')
+    admin_ids.update(user_id for (user_id,) in c.fetchall())
+    c.execute('SELECT user_id FROM banned_users')
+    banned_users.update(user_id for (user_id,) in c.fetchall())
+    c.execute('SELECT stat_name, stat_value FROM bot_stats')
+    for stat_name, stat_value in c.fetchall():
+        bot_stats[stat_name] = stat_value
+    conn.close()
 
 init_db()
-migrate_db()
 load_data()
 
-# ================= DEPENDENCY INSTALLER =================
+# ================= ACCESS CONTROL =================
 
-IMPORT_TO_PIP = {
-    'telebot': 'pyTelegramBotAPI',
-    'telegram': 'python-telegram-bot',
-    'pyrogram': 'pyrogram',
-    'tgcrypto': 'TgCrypto',
-    'PIL': 'Pillow',
-    'cv2': 'opencv-python-headless',
-    'bs4': 'beautifulsoup4',
-    'yaml': 'PyYAML',
-    'dotenv': 'python-dotenv',
-    'Crypto': 'pycryptodome',
-    'Cryptodome': 'pycryptodomex',
-    'jwt': 'PyJWT',
-    'dateutil': 'python-dateutil',
-    'discord': 'discord.py',
-    'yt_dlp': 'yt-dlp',
-    'youtube_dl': 'youtube-dl',
-    'sklearn': 'scikit-learn',
-    'websocket': 'websocket-client',
-    'serial': 'pyserial',
-}
+def get_access_status(user_id):
+    """Return (has_access, message)"""
+    now = datetime.now()
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
 
-STDLIB_MODULES = set(sys.stdlib_module_names) if hasattr(sys, 'stdlib_module_names') else set()
-
-def extract_imports(file_path):
-    modules = set()
-    try:
-        content = Path(file_path).read_text(errors='ignore')
-        for match in re.finditer(r'^\s*(?:import|from)\s+([a-zA-Z0-9_\.]+)', content, re.MULTILINE):
-            modules.add(match.group(1).split('.')[0])
-    except Exception as e:
-        logger.error(f"Import extraction error: {e}")
-    return modules
-
-def install_missing_dependencies(file_path, timeout=90):
-    modules = extract_imports(file_path)
-    installed, failed = [], []
-    for mod in modules:
-        if mod in STDLIB_MODULES or mod in ('__future__',):
-            continue
-        if importlib.util.find_spec(mod) is not None:
-            continue
-        pip_name = IMPORT_TO_PIP.get(mod, mod)
+    # 1. Premium check
+    c.execute('SELECT expiry FROM subscriptions WHERE user_id = ?', (user_id,))
+    row = c.fetchone()
+    if row:
         try:
-            result = subprocess.run(
-                [sys.executable, '-m', 'pip', 'install', pip_name, '--break-system-packages', '--quiet'],
-                capture_output=True, text=True, timeout=timeout
-            )
-            if result.returncode == 0:
-                installed.append(pip_name)
+            expiry = datetime.fromisoformat(row[0])
+            if expiry > now:
+                rem = expiry - now
+                conn.close()
+                return True, f"💎 Premium active! बाकी समय: {rem.days} दिन {rem.seconds//3600} घंटे"
+        except Exception:
+            pass
+
+    # 2. Trial check
+    c.execute('SELECT trial_start FROM trials WHERE user_id = ?', (user_id,))
+    row = c.fetchone()
+    if row:
+        try:
+            trial_start = datetime.fromisoformat(row[0])
+            trial_end = trial_start + timedelta(hours=TRIAL_HOURS)
+            if now < trial_end:
+                rem = trial_end - now
+                conn.close()
+                return True, f"🆓 Free Trial active! बाकी समय: {rem.seconds//3600} घंटे {rem.seconds//60 % 60} मिनट"
             else:
-                failed.append(pip_name)
-        except Exception as e:
-            logger.error(f"pip install error for {pip_name}: {e}")
-            failed.append(pip_name)
-    return installed, failed
+                conn.close()
+                return False, "⏰ आपका 4 घंटे का फ्री ट्रायल खत्म हो गया है। प्रीमियम खरीदें।"
+        except Exception:
+            pass
+
+    conn.close()
+    return False, "🆓 आपका 4 घंटे का फ्री ट्रायल उपलब्ध है। 'Start Free Trial' दबाएं।"
+
+def start_trial_db(user_id):
+    now = datetime.now().isoformat()
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
+    c.execute('INSERT OR REPLACE INTO trials (user_id, trial_start, used) VALUES (?, ?, 1)', (user_id, now))
+    conn.commit()
+    conn.close()
+
+def activate_premium(user_id, days):
+    expiry = (datetime.now() + timedelta(days=days)).isoformat()
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
+    c.execute('INSERT OR REPLACE INTO subscriptions (user_id, expiry) VALUES (?, ?)', (user_id, expiry))
+    conn.commit()
+    conn.close()
 
 # ================= KEYBOARDS =================
 
 def get_main_keyboard(user_id):
-    if user_id in admin_ids:
-        return InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📢 Updates", url=UPDATE_CHANNEL)],
-            [InlineKeyboardButton(text="📤 Upload File", callback_data="upload_file"),
-             InlineKeyboardButton(text="📁 My Files", callback_data="check_files")],
-            [InlineKeyboardButton(text="🔍 Search Files", callback_data="search_files"),
-             InlineKeyboardButton(text="⚡ Bot Speed", callback_data="bot_speed")],
-            [InlineKeyboardButton(text="📊 My Stats", callback_data="statistics"),
-             InlineKeyboardButton(text="👑 Admin Panel", callback_data="admin_panel")],
-            [InlineKeyboardButton(text="💬 Contact", url=f"https://t.me/{YOUR_USERNAME.replace('@', '')}")]
-        ])
-    return InlineKeyboardMarkup(inline_keyboard=[
+    buttons = [
         [InlineKeyboardButton(text="📢 Updates Channel", url=UPDATE_CHANNEL)],
         [InlineKeyboardButton(text="📤 Upload File", callback_data="upload_file"),
          InlineKeyboardButton(text="📁 My Files", callback_data="check_files")],
         [InlineKeyboardButton(text="🔍 Search Files", callback_data="search_files"),
          InlineKeyboardButton(text="⚡ Bot Speed", callback_data="bot_speed")],
-        [InlineKeyboardButton(text="📊 My Stats", callback_data="statistics")],
+        [InlineKeyboardButton(text="📊 My Stats", callback_data="statistics"),
+         InlineKeyboardButton(text="💎 Premium / Trial", callback_data="plans")],
         [InlineKeyboardButton(text="💬 Contact Owner", url=f"https://t.me/{YOUR_USERNAME.replace('@', '')}")]
-    ])
+    ]
+    if user_id in admin_ids:
+        buttons.insert(4, [InlineKeyboardButton(text="👑 Admin Panel", callback_data="admin_panel")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_admin_panel_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⏱️ Bot Uptime", callback_data="admin_bot_uptime")],
         [InlineKeyboardButton(text="👥 Total Users", callback_data="admin_total_users_simple")],
-        [InlineKeyboardButton(text="📝 Logs", callback_data="admin_view_logs")],
         [InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]
     ])
 
 def build_welcome_text(user_id: int, full_name: str) -> str:
+    has, status = get_access_status(user_id)
     return f"""╔═══════════════════════╗
     🚀 <b>GENIUS HOSTBOT</b> 🚀
     ⚡ <i>Script Runner Bot</i>
@@ -257,6 +198,7 @@ def build_welcome_text(user_id: int, full_name: str) -> str:
 
 🆔 <b>Your ID:</b> <code>{user_id}</code>
 📦 <b>Upload Limit:</b> Unlimited ♾️
+📌 <b>Status:</b> {status}
 
 ━━━━━━━━━━━━━━━━━━━━
 <b>🔥 AVAILABLE FEATURES</b>
@@ -270,7 +212,7 @@ def build_welcome_text(user_id: int, full_name: str) -> str:
 📢 <b>Updates:</b> {UPDATE_CHANNEL}
 🎥 <b>YouTube:</b> {YOUTUBE_CHANNEL}
 
-⚡ <b>Developed by</b> Aditya
+⚡ <b>Owner:</b> {YOUR_USERNAME}
 🔒 <b>Version:</b> 2.0"""
 
 # ================= HANDLERS =================
@@ -282,16 +224,13 @@ async def cmd_start(message: types.Message):
         await message.answer("🚫 <b>You are banned from using this bot!</b>", parse_mode="HTML")
         return
     active_users.add(user_id)
-    try:
-        conn = sqlite3.connect(DATABASE_PATH)
-        c = conn.cursor()
-        now = datetime.now().isoformat()
-        c.execute('INSERT OR IGNORE INTO active_users (user_id, join_date, last_active) VALUES (?, ?, ?)', (user_id, now, now))
-        c.execute('UPDATE active_users SET last_active = ? WHERE user_id = ?', (now, user_id))
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"Error saving active user: {e}")
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
+    now = datetime.now().isoformat()
+    c.execute('INSERT OR IGNORE INTO active_users (user_id, join_date, last_active) VALUES (?, ?, ?)', (user_id, now, now))
+    c.execute('UPDATE active_users SET last_active = ? WHERE user_id = ?', (now, user_id))
+    conn.commit()
+    conn.close()
     await message.answer(build_welcome_text(user_id, message.from_user.full_name), reply_markup=get_main_keyboard(user_id), parse_mode="HTML")
 
 @dp.callback_query(F.data == "back_to_main")
@@ -301,8 +240,92 @@ async def callback_back_to_main(callback: types.CallbackQuery):
     await callback.message.edit_text(welcome_text, reply_markup=get_main_keyboard(user_id), parse_mode="HTML")
     await callback.answer()
 
+@dp.callback_query(F.data == "plans")
+async def callback_plans(callback: types.CallbackQuery):
+    user_id = callback.from_user.id
+    has, status = get_access_status(user_id)
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🆓 Start 4 Hour Free Trial", callback_data="start_trial")],
+        [InlineKeyboardButton(text="₹10 - 1 Day Premium", callback_data="buy_1")],
+        [InlineKeyboardButton(text="₹40 - 7 Days Premium", callback_data="buy_7")],
+        [InlineKeyboardButton(text="₹100 - 30 Days Premium", callback_data="buy_30")],
+        [InlineKeyboardButton(text="💬 Message Owner", url=f"https://t.me/{YOUR_USERNAME.replace('@', '')}")],
+        [InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]
+    ])
+    await callback.message.edit_text(
+        f"💎 <b>PREMIUM & TRIAL</b>\n\n📌 <b>Current Status:</b> {status}\n\n"
+        "नया यूजर 4 घंटे का फ्री ट्रायल ले सकता है।\n"
+        "ट्रायल खत्म होने पर प्रीमियम खरीदें:\n"
+        "• ₹10 — 1 दिन\n• ₹40 — 7 दिन\n• ₹100 — 1 महीना\n\n"
+        f"पेमेंट के लिए ओनर {YOUR_USERNAME} को मैसेज करें।",
+        reply_markup=kb, parse_mode="HTML"
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data == "start_trial")
+async def callback_start_trial(callback: types.CallbackQuery):
+    user_id = callback.from_user.id
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
+    c.execute('SELECT trial_start FROM trials WHERE user_id = ?', (user_id,))
+    row = c.fetchone()
+    conn.close()
+    if row:
+        await callback.answer("❌ आप पहले ही ट्रायल ले चुके हैं!", show_alert=True)
+        return
+    start_trial_db(user_id)
+    await callback.message.edit_text(
+        "✅ <b>आपका 4 घंटे का फ्री ट्रायल शुरू हो गया!</b>\n\nअब आप बॉट की सभी सुविधाओं का इस्तेमाल कर सकते हैं।",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]]),
+        parse_mode="HTML"
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("buy_"))
+async def callback_buy(callback: types.CallbackQuery):
+    days = int(callback.data.split("_")[1])
+    price = {1: 10, 7: 40, 30: 100}.get(days, 0)
+    await callback.message.edit_text(
+        f"💳 <b>प्रीमियम प्लान</b>\n\n⏳ अवधि: {days} दिन\n💰 कीमत: ₹{price}\n\n"
+        f"पेमेंट करने के लिए ओनर {YOUR_USERNAME} को मैसेज करें और स्क्रीनशॉट भेजें।\n"
+        f"वेरिफाई होते ही आपका प्रीमियम एक्टिव हो जाएगा।",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="💬 Message Owner", url=f"https://t.me/{YOUR_USERNAME.replace('@', '')}")],
+            [InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]
+        ]), parse_mode="HTML"
+    )
+    await callback.answer()
+
+# Owner command to activate premium: /activate <user_id> <days>
+@dp.message(Command("activate"))
+async def cmd_activate(message: types.Message):
+    if message.from_user.id != OWNER_ID:
+        await message.answer("❌ सिर्फ ओनर ही यह कमांड चला सकता है।")
+        return
+    args = message.text.split()
+    if len(args) != 3:
+        await message.answer("उपयोग: /activate <user_id> <days>")
+        return
+    try:
+        uid = int(args[1])
+        days = int(args[2])
+    except ValueError:
+        await message.answer("❌ सही user_id और days डालें।")
+        return
+    activate_premium(uid, days)
+    await message.answer(f"✅ User {uid} को {days} दिन का प्रीमियम एक्टिव कर दिया गया।")
+
 @dp.callback_query(F.data == "upload_file")
 async def callback_upload_file(callback: types.CallbackQuery):
+    has, status = get_access_status(callback.from_user.id)
+    if not has:
+        await callback.message.edit_text(f"❌ <b>एक्सेस नहीं है</b>\n\n{status}\n\nप्रीमियम या ट्रायल लें।",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="💎 Premium / Trial", callback_data="plans")],
+                [InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]
+            ]), parse_mode="HTML")
+        await callback.answer()
+        return
     await callback.message.edit_text(
         "📤 <b>UPLOAD FILES</b>\n\nSend your .py, .js or .zip file to the bot.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]]),
@@ -315,45 +338,37 @@ async def callback_check_files(callback: types.CallbackQuery):
     user_id = callback.from_user.id
     files = user_files.get(user_id, [])
     if not files:
-        await callback.message.edit_text(
-            "📁 <b>MY FILES</b>\n\nNo files found!",
+        await callback.message.edit_text("📁 <b>MY FILES</b>\n\nNo files found!",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="📤 Upload File", callback_data="upload_file")],
                 [InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]
-            ]), parse_mode="HTML"
-        )
+            ]), parse_mode="HTML")
     else:
         text = f"📁 <b>MY FILES ({len(files)})</b>\n\n"
         buttons = []
         for i, (file_name, file_type) in enumerate(files, 1):
             text += f"{i}. <code>{file_name}</code>\n"
             buttons.append([InlineKeyboardButton(text=f"▶️ Run {file_name}", callback_data=f"run_script:{file_name}")])
-            buttons.append([InlineKeyboardButton(text="ℹ️ Info", callback_data=f"file_info:{file_name}"),
-                            InlineKeyboardButton(text="🗑️ Delete", callback_data=f"delete_file:{file_name}")])
+            buttons.append([InlineKeyboardButton(text="🗑️ Delete", callback_data=f"delete_file:{file_name}")])
         buttons.append([InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")])
         await callback.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
     await callback.answer()
 
 @dp.callback_query(F.data == "search_files")
 async def callback_search_files(callback: types.CallbackQuery):
-    await callback.message.edit_text(
-        "🔍 <b>SEARCH FILES</b>\n\nUse <code>/search filename</code> to search.",
+    await callback.message.edit_text("🔍 <b>SEARCH FILES</b>\n\nUse <code>/search filename</code> to search.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📁 View All Files", callback_data="check_files")],
             [InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]
-        ]), parse_mode="HTML"
-    )
+        ]), parse_mode="HTML")
     await callback.answer()
 
 @dp.callback_query(F.data == "bot_speed")
 async def callback_bot_speed(callback: types.CallbackQuery):
-    now = datetime.now()
-    uptime = now - BOT_START_TIME
-    await callback.message.edit_text(
-        f"⚡ <b>BOT SPEED</b>\n\n⏱️ Uptime: {uptime}\n✅ Status: Online",
+    uptime = datetime.now() - BOT_START_TIME
+    await callback.message.edit_text(f"⚡ <b>BOT SPEED</b>\n\n⏱️ Uptime: {uptime}\n✅ Status: Online",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]]),
-        parse_mode="HTML"
-    )
+        parse_mode="HTML")
     await callback.answer()
 
 @dp.callback_query(F.data == "statistics")
@@ -363,8 +378,7 @@ async def callback_statistics(callback: types.CallbackQuery):
     await callback.message.edit_text(
         f"📊 <b>MY STATS</b>\n\n📁 Files: {len(files)}\n📤 Uploads: {bot_stats.get('total_uploads', 0)}\n▶️ Runs: {bot_stats.get('total_runs', 0)}",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏠 Main Menu", callback_data="back_to_main")]]),
-        parse_mode="HTML"
-    )
+        parse_mode="HTML")
     await callback.answer()
 
 @dp.callback_query(F.data == "admin_panel")
@@ -384,13 +398,13 @@ async def callback_admin_uptime(callback: types.CallbackQuery):
 async def callback_admin_users(callback: types.CallbackQuery):
     await callback.answer(f"Total Users: {len(active_users)}", show_alert=True)
 
-@dp.callback_query(F.data == "admin_view_logs")
-async def callback_admin_logs(callback: types.CallbackQuery):
-    await callback.answer("Logs feature coming soon!", show_alert=True)
-
 @dp.message(F.document)
 async def handle_document(message: types.Message):
     user_id = message.from_user.id
+    has, status = get_access_status(user_id)
+    if not has:
+        await message.answer(f"❌ <b>एक्सेस नहीं है</b>\n\n{status}\n\n/start दबाकर प्रीमियम/ट्रायल लें।", parse_mode="HTML")
+        return
     document = message.document
     file_name = document.file_name
     ext = file_name.split('.')[-1].lower()
@@ -402,28 +416,28 @@ async def handle_document(message: types.Message):
     file_path = user_dir / file_name
     await bot.download(document, destination=file_path)
     user_files.setdefault(user_id, []).append((file_name, ext))
-    try:
-        conn = sqlite3.connect(DATABASE_PATH)
-        c = conn.cursor()
-        c.execute('INSERT OR IGNORE INTO user_files (user_id, file_name, file_type, upload_date) VALUES (?, ?, ?, ?)',
-                  (user_id, file_name, ext, datetime.now().isoformat()))
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"DB error: {e}")
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
+    c.execute('INSERT OR IGNORE INTO user_files (user_id, file_name, file_type, upload_date) VALUES (?, ?, ?, ?)',
+              (user_id, file_name, ext, datetime.now().isoformat()))
+    conn.commit()
+    conn.close()
     bot_stats['total_uploads'] = bot_stats.get('total_uploads', 0) + 1
     await message.answer(f"✅ File uploaded: <code>{file_name}</code>", parse_mode="HTML")
 
 @dp.callback_query(F.data.startswith("run_script:"))
 async def callback_run_script(callback: types.CallbackQuery):
-    file_name = callback.data.split(":", 1)[1]
     user_id = callback.from_user.id
+    has, status = get_access_status(user_id)
+    if not has:
+        await callback.answer(f"❌ {status}", show_alert=True)
+        return
+    file_name = callback.data.split(":", 1)[1]
     file_path = UPLOAD_BOTS_DIR / str(user_id) / file_name
     if not file_path.exists():
         await callback.answer("❌ File not found!", show_alert=True)
         return
-    installed, failed = install_missing_dependencies(file_path)
-    await callback.message.answer(f"🚀 Running <code>{file_name}</code>...\nInstalled: {installed}", parse_mode="HTML")
+    await callback.message.answer(f"🚀 Running <code>{file_name}</code>...", parse_mode="HTML")
     try:
         process = subprocess.Popen([sys.executable, str(file_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         bot_scripts[f"{user_id}:{file_name}"] = process
@@ -440,59 +454,27 @@ async def callback_delete_file(callback: types.CallbackQuery):
     if file_path.exists():
         file_path.unlink()
     user_files[user_id] = [(n, t) for n, t in user_files.get(user_id, []) if n != file_name]
-    try:
-        conn = sqlite3.connect(DATABASE_PATH)
-        c = conn.cursor()
-        c.execute('DELETE FROM user_files WHERE user_id = ? AND file_name = ?', (user_id, file_name))
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"DB error: {e}")
+    conn = sqlite3.connect(DATABASE_PATH)
+    c = conn.cursor()
+    c.execute('DELETE FROM user_files WHERE user_id = ? AND file_name = ?', (user_id, file_name))
+    conn.commit()
+    conn.close()
     await callback.answer("🗑️ Deleted!")
     await callback_check_files(callback)
 
-@dp.callback_query(F.data.startswith("file_info:"))
-async def callback_file_info(callback: types.CallbackQuery):
-    file_name = callback.data.split(":", 1)[1]
-    user_id = callback.from_user.id
-    file_path = UPLOAD_BOTS_DIR / str(user_id) / file_name
-    if file_path.exists():
-        size = file_path.stat().st_size
-        await callback.answer(f"📄 {file_name}\nSize: {size} bytes", show_alert=True)
-    else:
-        await callback.answer("❌ File not found!", show_alert=True)
+# ================= WEB SERVER FOR RENDER =================
 
-@dp.callback_query(F.data.startswith("toggle_fav:"))
-async def callback_toggle_fav(callback: types.CallbackQuery):
-    file_name = callback.data.split(":", 1)[1]
-    user_id = callback.from_user.id
-    favs = user_favorites.setdefault(user_id, [])
-    if file_name in favs:
-        favs.remove(file_name)
-    else:
-        favs.append(file_name)
-    await callback.answer("⭐ Updated!")
-
-@dp.message(Command("search"))
-async def cmd_search(message: types.Message):
-    query = message.text.replace("/search", "").strip().lower()
-    user_id = message.from_user.id
-    files = [f for f in user_files.get(user_id, []) if query in f[0].lower()]
-    if not files:
-        await message.answer("🔍 No files found.")
-    else:
-        await message.answer("🔍 Found:\n" + "\n".join(f"• {n}" for n, _ in files))
-
-# ================= WEB SERVER + MAIN =================
+async def health_check(request):
+    return web.Response(text="OK")
 
 async def start_web_server():
     app = web.Application()
-    app.router.add_get("/", lambda r: web.Response(text="Bot is live!"))
-    app.router.add_get("/health", lambda r: web.Response(text="OK"))
-    port = int(os.environ.get("PORT", 10000))
+    app.router.add_get('/health', health_check)
+    app.router.add_get('/', health_check)
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", port)
+    port = int(os.getenv('PORT', 8080))
+    site = web.TCPSite(runner, '0.0.0.0', port)
     await site.start()
     logger.info(f"Web server started on port {port}")
 
