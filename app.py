@@ -6,7 +6,6 @@ import subprocess
 import re
 import importlib.util
 import sqlite3
-import zipfile
 from datetime import datetime, timedelta
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
@@ -17,7 +16,6 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -33,10 +31,10 @@ if not OWNER_ID_STR or not ADMIN_ID_STR:
 OWNER_ID = int(OWNER_ID_STR)
 ADMIN_ID = int(ADMIN_ID_STR)
 
-# ---- बदले गए लिंक ----
+# ==== लिंक ====
 YOUR_USERNAME = '@RdxServicehub'
 UPDATE_CHANNEL = 'https://t.me/TECHHUBSTORE1'
-YOUTUBE_CHANNEL = 'https://youtube.com/@geniushacker29'
+YOUTUBE_CHANNEL = 'https://www.youtube.com/@TECHHUBMASTER-k9g'
 
 BASE_DIR = Path(__file__).parent.absolute()
 UPLOAD_BOTS_DIR = BASE_DIR / 'upload_bots'
@@ -50,14 +48,11 @@ bot = Bot(token=TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 BOT_START_TIME = datetime.now()
 
-bot_scripts = {}
-user_subscriptions = {}
 user_files = {}
-banned_users = set()
 active_users = set()
 admin_ids = {ADMIN_ID, OWNER_ID}
+banned_users = set()
 bot_stats = {'total_uploads': 0, 'total_downloads': 0, 'total_runs': 0}
-
 TRIAL_HOURS = 4
 
 # ================= DATABASE =================
@@ -83,12 +78,6 @@ def init_db():
 def load_data():
     conn = sqlite3.connect(DATABASE_PATH)
     c = conn.cursor()
-    c.execute('SELECT user_id, expiry FROM subscriptions')
-    for user_id, expiry in c.fetchall():
-        try:
-            user_subscriptions[user_id] = {'expiry': datetime.fromisoformat(expiry)}
-        except Exception:
-            pass
     c.execute('SELECT user_id, file_name, file_type FROM user_files')
     for user_id, file_name, file_type in c.fetchall():
         user_files.setdefault(user_id, []).append((file_name, file_type))
@@ -109,12 +98,10 @@ load_data()
 # ================= ACCESS CONTROL =================
 
 def get_access_status(user_id):
-    """Return (has_access, message)"""
     now = datetime.now()
     conn = sqlite3.connect(DATABASE_PATH)
     c = conn.cursor()
 
-    # 1. Premium check
     c.execute('SELECT expiry FROM subscriptions WHERE user_id = ?', (user_id,))
     row = c.fetchone()
     if row:
@@ -127,7 +114,6 @@ def get_access_status(user_id):
         except Exception:
             pass
 
-    # 2. Trial check
     c.execute('SELECT trial_start FROM trials WHERE user_id = ?', (user_id,))
     row = c.fetchone()
     if row:
@@ -235,9 +221,7 @@ async def cmd_start(message: types.Message):
 
 @dp.callback_query(F.data == "back_to_main")
 async def callback_back_to_main(callback: types.CallbackQuery):
-    user_id = callback.from_user.id
-    welcome_text = f"🏠 <b>MAIN MENU</b>\n\n👤 <b>User:</b> {callback.from_user.full_name}\n🆔 <b>ID:</b> <code>{user_id}</code>"
-    await callback.message.edit_text(welcome_text, reply_markup=get_main_keyboard(user_id), parse_mode="HTML")
+    await callback.message.edit_text(build_welcome_text(callback.from_user.id, callback.from_user.full_name), reply_markup=get_main_keyboard(callback.from_user.id), parse_mode="HTML")
     await callback.answer()
 
 @dp.callback_query(F.data == "plans")
@@ -296,7 +280,6 @@ async def callback_buy(callback: types.CallbackQuery):
     )
     await callback.answer()
 
-# Owner command to activate premium: /activate <user_id> <days>
 @dp.message(Command("activate"))
 async def cmd_activate(message: types.Message):
     if message.from_user.id != OWNER_ID:
@@ -440,7 +423,6 @@ async def callback_run_script(callback: types.CallbackQuery):
     await callback.message.answer(f"🚀 Running <code>{file_name}</code>...", parse_mode="HTML")
     try:
         process = subprocess.Popen([sys.executable, str(file_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        bot_scripts[f"{user_id}:{file_name}"] = process
         bot_stats['total_runs'] = bot_stats.get('total_runs', 0) + 1
         await callback.answer("Started!")
     except Exception as e:
