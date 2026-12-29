@@ -128,10 +128,10 @@ def get_force_join_keyboard():
     buttons.append([InlineKeyboardButton(text="✅ I Have Joined - Check", callback_data="check_force_join")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-FORCE_JOIN_TEXT = """╔═══════════════════════╗
-   🔥 <b>Join All Telegram Channels</b> 🔥
-   💰 <b>And Start Earning Now!</b> 💰
-╚═══════════════════════╝
+FORCE_JOIN_TEXT = """╔══════════════════════════════════╗
+   🚀 <b>WELCOME TO @PythonHost24x7bot</b> 🚀
+   ⚡ <b>Join All Telegram Channels & Host Your Bot Fast!</b> ⚡
+╚══════════════════════════════════╝
 
 👋 <b>स्वागत है!</b>
 
@@ -219,10 +219,10 @@ def get_admin_panel_keyboard():
 
 def build_welcome_text(user_id: int, full_name: str) -> str:
     has, status = get_access_status(user_id)
-    return f"""╔═══════════════════════╗
-    🚀 <b>GENIUS HOSTBOT</b> 🚀
-    ⚡ <i>Script Runner Bot</i>
-╚═══════════════════════╝
+    return f"""╔══════════════════════════════════╗
+    🚀 <b>WELCOME TO @PythonHost24x7bot</b> 🚀
+    ⚡ <i>Fast Bot Hosting & Script Runner</i>
+╚══════════════════════════════════╝
 
 👋 <b>Welcome, {full_name}!</b>
 
